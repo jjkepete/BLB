@@ -17,7 +17,10 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../apis/bilibili/client.dart';
+import 'log.dart';
 import 'json.dart';
+
+final _log = log('wbi');
 
 const _mixinKeyEncTab = <int>[
   46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, //
@@ -43,22 +46,36 @@ Future<String?> _loadMixinKey() async {
     return _mixinKey;
   }
   try {
+    // 未登录时 nav 也会返回 code=-101，但 wbi_img 照样下发，
+    // 所以这里直接取 body.data，不理会 code，否则拿不到 mixinKey 就签不了名。
     final data = await bilibiliRequest(
       'GET',
       'https://api.bilibili.com/x/web-interface/nav',
+      respHandler: (resp) {
+        final body = jsonMap(resp.data);
+        if (body == null) return (false, null);
+        return (true, body['data']);
+      },
     );
     final wbiImg = jsonMap(jsonMap(data)?['wbi_img']);
-    if (wbiImg == null) return _mixinKey;
+    if (wbiImg == null) {
+      _log.w('nav 响应里没有 wbi_img: ${data.runtimeType}');
+      return _mixinKey;
+    }
     final img = _fileNameOf(jsonString(wbiImg['img_url']));
     final sub = _fileNameOf(jsonString(wbiImg['sub_url']));
     final orig = '$img$sub';
-    if (orig.length < 64) return _mixinKey;
+    if (orig.length < 64) {
+      _log.w('wbi 原始串长度不足: $orig (len=${orig.length})');
+      return _mixinKey;
+    }
     final key = _mixinKeyEncTab.map((i) => orig[i]).take(32).join();
     _mixinKey = key;
     _mixinKeyAt = now;
     return key;
-  } catch (_) {
+  } catch (e) {
     // 拿不到就沿用旧 key，实在没有则不签名（接口会报错，由上层提示）
+    _log.w('获取 mixinKey 失败: $e');
     return _mixinKey;
   }
 }

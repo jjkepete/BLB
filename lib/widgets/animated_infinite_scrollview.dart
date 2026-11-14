@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:animated_infinite_scroll_pagination/animated_infinite_scroll_pagination.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutterx_live_data/flutterx_live_data.dart';
 
 class AnimatedInfiniteScrollView<T> extends StatefulWidget {

@@ -100,23 +100,34 @@ class GetVideoPlayURLResponse {
 }
 
 // 获取视频播放地址
+//
+// 纪录片/番剧类稿件（from "哔哩哔哩纪录片" 这类官方号）用 aid 请求偶尔会 -404，
+// 这时用 bvid 再取一次即可，所以两个 id 都给上做兜底。
 Future<GetVideoPlayURLResponse> getVideoPlayURL({
   int? avid,
   String? bvid,
   required int cid,
 }) async {
-  Map<String, dynamic> queryParams = {'cid': cid, 'fnval': 16};
-  if (avid != null) {
-    queryParams['avid'] = avid;
-  } else {
-    queryParams['bvid'] = bvid;
+  Future<dynamic> request(Map<String, dynamic> idPart) {
+    return bilibiliRequest(
+      'GET',
+      'https://api.bilibili.com/x/player/wbi/playurl',
+      queries: {'cid': cid, 'fnval': 16, ...idPart},
+    );
   }
-  final data = await bilibiliRequest(
-    'GET',
-    'https://api.bilibili.com/x/player/wbi/playurl',
-    queries: queryParams,
-  );
-  _log.i('获取播放地址 aid=$avid bvid=$bvid cid=$cid');
+
+  final hasBvid = bvid != null && bvid.isNotEmpty;
+  dynamic data;
+  try {
+    data = await request(
+      avid != null ? {'avid': avid} : {'bvid': bvid},
+    );
+  } catch (e) {
+    if (!hasBvid || avid == null) rethrow;
+    _log.w('按 aid=$avid 取流失败，改用 bvid=$bvid 重试');
+    data = await request({'bvid': bvid});
+  }
+  _log.w('获取播放地址 aid=$avid bvid=$bvid cid=$cid');
   return GetVideoPlayURLResponse.fromJson(jsonMap(data) ?? const {});
 }
 

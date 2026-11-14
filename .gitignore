@@ -50,3 +50,5 @@ app.*.map.json
 # AI
 .codegraph
 ui
+# Android 构建产物
+android/build/

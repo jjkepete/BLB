@@ -211,6 +211,45 @@ class MediaCardInfo {
     );
   }
 
+  // App 端 UP 投稿列表（x/v2/space/archive 的 item 项）
+  // 注意：duration 是秒数 int，cover 可能是 http://，param 是 aid 字符串；
+  // goto 为 bangumi 的是番剧/纪录片正片，未登录只能试看，这里直接跳过。
+  static MediaCardInfo? fromSpaceAppJson(
+    Map<String, dynamic> json, {
+    String userName = '',
+    String userAvatar = '',
+  }) {
+    final goto = jsonString(json['goto']);
+    if (goto.isNotEmpty && goto != 'av') return null;
+    var cover = jsonString(json['cover']);
+    if (cover.startsWith('http://')) {
+      cover = 'https://${cover.substring(7)}';
+    } else if (cover.startsWith('//')) {
+      cover = 'https:$cover';
+    }
+    final bvid = jsonString(json['bvid']);
+    // first_cid 直接给出首个分P的 cid，省掉详情页再去 view 接口查一次；
+    // 缺了它播放地址会 404（aid 对但 cid=0）
+    final firstCid = jsonInt(json['first_cid']);
+    return _build(
+      type: MediaType.video,
+      avid: int.tryParse(jsonString(json['param'])) ?? 0,
+      bvid: bvid,
+      cid: firstCid > 0 ? firstCid : null,
+      title: jsonString(json['title']),
+      cover: cover,
+      duration: Duration(seconds: jsonInt(json['duration'])),
+      stat: Stat.fromJson({
+        'view': jsonInt(json['play']),
+        'danmaku': jsonInt(json['danmaku']),
+      }),
+      userMid: jsonInt(json['mid']),
+      userName: userName.isEmpty ? jsonString(json['author']) : userName,
+      userAvatar: userAvatar,
+      publishTime: _time(jsonInt(json['ctime'])),
+    );
+  }
+
   // 分区最新视频（x/web-interface/newlist 的 archives 项）
   static MediaCardInfo? fromRegionJson(Map<String, dynamic> json) {
     final owner = jsonMap(json['owner']) ?? const <String, dynamic>{};

@@ -32,7 +32,7 @@ class _PreviewIcon {
 }
 
 class IconFontPreview extends StatelessWidget {
-  const IconFontPreview({Key? key}) : super(key: key);
+  const IconFontPreview({super.key});
 
   static const iconList = <_PreviewIcon>[
     _PreviewIcon(IconFont.home, "home", "home"),

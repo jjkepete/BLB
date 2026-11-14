@@ -64,6 +64,7 @@ dependencies:
   rxdart: ^0.28.0 # stream工具包
   package_info_plus: ^9.0.1 # 放宽以兼容 Dart 3.9
   path_provider: ">=2.1.0 <3.0.0" # 放宽以兼容 Dart 3.9
+  media_kit_libs_windows_video: ^1.0.11
 
 dev_dependencies:
   flutter_test:

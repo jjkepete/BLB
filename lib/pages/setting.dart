@@ -161,6 +161,13 @@ class _SettingPageState extends State<SettingPage> {
     await _askNewPin('设置新的儿童模式 PIN');
   }
 
+  // 设置项右侧的摘要：已选 N 个：名字1、名字2…
+  String _kidChannelsSummary() {
+    final names = _kidChannels.take(3).map((e) => e.name).join('、');
+    final more = _kidChannels.length > 3 ? '…' : '';
+    return '已选 ${_kidChannels.length} 个：$names$more';
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -193,7 +200,7 @@ class _SettingPageState extends State<SettingPage> {
                           title: '允许观看的频道',
                           value: _kidChannels.isEmpty
                               ? '未选择'
-                              : '已选 ${_kidChannels.length} 个',
+                              : _kidChannelsSummary(),
                           onSelect: _onPickChannels,
                         ),
                         CustomSettingsActionTile(

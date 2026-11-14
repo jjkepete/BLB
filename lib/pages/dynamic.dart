@@ -107,10 +107,13 @@ class _DynamicPageState extends State<DynamicPage> {
   Future<(List<MediaCardInfo>, bool)> _onLoad({
     bool isFetchMore = false,
   }) async {
-    if (!loginInfoNotifier.value.isLogin) {
+    final kid = kidNotifier.value;
+
+    // 儿童模式拉的是公开的 UP 投稿列表，不需要登录也能看，
+    // 所以这个登录拦截只对"关注动态流"生效。
+    if (!loginInfoNotifier.value.isLogin && !kid.enable) {
       return (List<MediaCardInfo>.empty(growable: false), false);
     }
-    final kid = kidNotifier.value;
 
     // 儿童模式：拉的是该 UP 的投稿视频，而不是"关注动态流"。
     // 动态流里 UP 没发图文动态就没有条目，这也是之前"选了频道却什么都没有"的根因。
@@ -167,7 +170,15 @@ class _DynamicPageState extends State<DynamicPage> {
   }
 
   void _onVideoTapped(_, MediaCardInfo video) {
-    Get.to(() => VideoDetailPageWrap(avid: video.avid));
+    // cid 一并带上：投稿列表里的稿件不少是纪录片/番剧正片，
+    // 只给 avid 时详情页要再查一次 view 才能拿到 cid，播放地址容易 404
+    Get.to(
+      () => VideoDetailPageWrap(
+        avid: video.avid > 0 ? video.avid : null,
+        bvid: video.bvid.isEmpty ? null : video.bvid,
+        cid: video.cid,
+      ),
+    );
   }
 
   @override

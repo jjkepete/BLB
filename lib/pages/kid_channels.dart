@@ -13,10 +13,11 @@ import 'package:get/get.dart';
 
 // 儿童模式：挑选允许观看的频道
 //
-// 相比第一版只平铺一个关注列表，这里补了三件事：
-//   1. 搜索框：支持汉字、全拼、拼音首字母
-//   2. 关注分组：直接按 B 站的分组筛，几百个关注也能快速定位
-//   3. 已选状态跨分组保留（不会因为切分组丢选择）
+// 两条来源：
+//   1. 我的关注   —— 直接读 B 站的关注列表，可按关注分组筛
+//   2. 搜索 UP 主 —— 关键字联网搜索，不需要登录，也能加没关注的 UP
+// 两条都支持汉字 / 全拼 / 首字母过滤，选择状态跨来源、跨分组保留。
+
 class KidChannelsPage extends StatefulWidget {
   final List<KidChannel> selected;
 
@@ -29,22 +30,62 @@ class KidChannelsPage extends StatefulWidget {
 // 全部关注用 -1 占位，避免和 tagid=0（默认分组）冲突
 const _tagAll = -1;
 
+// 搜索为空时给的快捷入口：都是 B 站上真实存在的科普/自然纪录片向大号，
+// 一键加入白名单，省得用遥控器一个字母一个字母敲。
+//
+// 特意避开了「哔哩哔哩纪录片」这类官方号：它家的稿件绝大多数是付费纪录片，
+// 未开通会员时取不到播放地址（playurl -404），点进去只会黑屏。
+const _suggested = <KidChannel>[
+  KidChannel(
+    mid: 326427334,
+    name: '星球研究所',
+    avatar: 'https://i1.hdslb.com/bfs/face/'
+        '9840d62117e6d9508da58db8796fc7f443ca8fb5.jpg',
+  ),
+  KidChannel(
+    mid: 2000819931,
+    name: '中国国家地理',
+    avatar: 'https://i0.hdslb.com/bfs/face/'
+        '225b6e8829d6c60d6846dca00a220b377b7a0d74.jpg',
+  ),
+  KidChannel(
+    mid: 348403132,
+    name: 'Discovery探索频道',
+    avatar: 'https://i1.hdslb.com/bfs/face/'
+        'c29dfa8fd1c9dc585d2b8767c5a54707d218a2c4.jpg',
+  ),
+  KidChannel(
+    mid: 14804670,
+    name: '无穷小亮的科普日常',
+    avatar: 'https://i0.hdslb.com/bfs/face/'
+        '6de12181ed59518fc7beff2046fb3218d50206cc.jpg',
+  ),
+];
+
 class _KidChannelsPageState extends State<KidChannelsPage> {
   bool _loadingUps = true;
   String? _error;
 
+  // 关注来源
   List<FollowTag> _tags = const [];
   List<UserInfo> _ups = const [];
   int _selectedTag = _tagAll;
 
+  // 搜索来源
+  bool _searchMode = false;
+  bool _searching = false;
+  List<UserInfo> _found = const [];
+  String? _searchError;
+
   late final Set<int> _selected;
-  // mid -> 频道信息，切分组后仍能拼回完整白名单
+  // mid -> 频道信息，切分组/切来源后仍能拼回完整白名单
   final Map<int, KidChannel> _picked = {};
 
   final _searchCtl = TextEditingController();
   final _searchFocus = FocusNode();
   final _scrollCtl = ScrollController();
   String _keyword = '';
+  String _lastQuery = '';
 
   // 拼音检索键缓存，避免每次输入重算
   final Map<int, SearchKey> _searchKeys = {};
@@ -56,6 +97,8 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
     for (final c in widget.selected) {
       _picked[c.mid] = c;
     }
+    // 没登录就没什么关注列表可用，直接落到搜索模式
+    _searchMode = (loginInfoNotifier.value.mid ?? 0) <= 0;
     _loadTags();
     _loadUps();
   }
@@ -85,7 +128,7 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
     if (_selfMid <= 0) {
       setState(() {
         _loadingUps = false;
-        _error = '请先登录账号，再设置允许观看的频道';
+        _error = null;
       });
       return;
     }
@@ -127,22 +170,19 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
   }
 
   List<UserInfo> get _visibleUps {
-    if (_keyword.trim().isEmpty) return _ups;
-    return _ups.where((u) => _keyOf(u).matches(_keyword)).toList();
+    final pool = _searchMode ? _found : _ups;
+    if (_keyword.trim().isEmpty || _searchMode) return pool;
+    return pool.where((u) => _keyOf(u).matches(_keyword)).toList();
   }
 
-  void _toggle(UserInfo up) {
+  void _toggleMid(int mid, String name, String avatar) {
     setState(() {
-      if (_selected.contains(up.mid)) {
-        _selected.remove(up.mid);
-        _picked.remove(up.mid);
+      if (_selected.contains(mid)) {
+        _selected.remove(mid);
+        _picked.remove(mid);
       } else {
-        _selected.add(up.mid);
-        _picked[up.mid] = KidChannel(
-          mid: up.mid,
-          name: up.name,
-          avatar: up.avatar,
-        );
+        _selected.add(mid);
+        _picked[mid] = KidChannel(mid: mid, name: name, avatar: avatar);
       }
     });
   }
@@ -177,9 +217,64 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
   }
 
   void _onSearchChanged(String value) {
-    setState(() => _keyword = value);
+    setState(() {
+      _keyword = value;
+      // 搜索模式下改了关键字就丢掉上一轮结果，避免"词变了列表还是旧的"
+      if (_searchMode && value.trim() != _lastQuery) {
+        _found = const [];
+        _searchError = null;
+      }
+    });
     if (_scrollCtl.hasClients) {
       _scrollCtl.jumpTo(0);
+    }
+  }
+
+  // 搜索 UP 主：已登录时先在关注列表里找，本地没有才联网
+  Future<void> _doSearch() async {
+    final kw = _keyword.trim();
+    if (kw.isEmpty) {
+      setState(() {
+        _found = const [];
+        _searchError = null;
+      });
+      return;
+    }
+    setState(() {
+      _searching = true;
+      _searchError = null;
+      _searchMode = true;
+      _lastQuery = kw;
+      _found = const [];
+    });
+    try {
+      final users = await searchUsers(kw);
+      if (!mounted) return;
+      setState(() {
+        _found = users;
+        _searching = false;
+        _searchError = users.isEmpty ? '没搜到「$kw」，换个关键字试试' : null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _searching = false;
+        _searchError = '搜索失败，请检查网络后重试';
+      });
+    }
+  }
+
+  void _switchSource(bool searchMode) {
+    if (_searchMode == searchMode) return;
+    setState(() {
+      _searchMode = searchMode;
+      _searchError = null;
+      _found = const [];
+      _keyword = '';
+      _searchCtl.clear();
+    });
+    if (!searchMode && _ups.isEmpty && _selfMid > 0) {
+      _loadUps();
     }
   }
 
@@ -194,9 +289,11 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeader(ui),
-            SizedBox(height: 14 * ui),
+            SizedBox(height: 12 * ui),
+            _buildSourceRow(ui),
+            SizedBox(height: 12 * ui),
             _buildSearchRow(ui),
-            if (_tags.isNotEmpty) ...[
+            if (!_searchMode && _tags.isNotEmpty) ...[
               SizedBox(height: 12 * ui),
               _buildTagRow(ui),
             ],
@@ -249,54 +346,162 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
     );
   }
 
+  // 来源切换：我的关注 / 搜索 UP 主
+  Widget _buildSourceRow(double ui) {
+    return Row(
+      children: [
+        _buildSourceChip(ui, '我的关注', false),
+        SizedBox(width: 10 * ui),
+        _buildSourceChip(ui, '搜索 UP 主', true),
+        SizedBox(width: 16 * ui),
+        Expanded(
+          child: Text(
+            _searchMode
+                ? '搜索不需要登录，能加没关注的 UP；搜索框里按确定开始搜'
+                : (_selfMid > 0 ? '按关注分组快速定位' : '未登录，关注列表不可用，请用右边的搜索'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 18 * ui, color: Colors.grey.shade600),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSourceChip(double ui, String label, bool forSearch) {
+    final active = _searchMode == forSearch;
+    return DpadFocusable(
+      onSelect: () => _switchSource(forSearch),
+      builder: pinkFocusEffect(
+        ui: ui,
+        radius: 24 * ui,
+        backgroundColor: active
+            ? biliPink.withValues(alpha: 0.9)
+            : Colors.white.withValues(alpha: 0.72),
+        focusedBackgroundColor: active ? biliPink : Colors.white,
+      ),
+      child: Container(
+        height: 48 * ui,
+        padding: EdgeInsets.symmetric(horizontal: 24 * ui),
+        decoration: BoxDecoration(
+          color: active ? biliPink : Colors.white.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(24 * ui),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 20 * ui,
+              fontWeight: active ? FontWeight.bold : FontWeight.w500,
+              color: active ? Colors.white : Colors.black87,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSearchRow(double ui) {
     return ListenableBuilder(
       listenable: _searchFocus,
-      builder: (context, _) => buildPinkFocusEffect(
-        ui: ui,
-        radius: 30 * ui,
-        isFocused: _searchFocus.hasFocus,
-        backgroundColor: Colors.white.withValues(alpha: 0.92),
-        focusedBackgroundColor: Colors.white,
-        scale: 1.01,
-        child: SizedBox(
-          height: 60 * ui,
-          child: TextField(
-            controller: _searchCtl,
-            focusNode: _searchFocus,
-            textAlignVertical: TextAlignVertical.center,
-            cursorColor: biliPink,
-            style: TextStyle(fontSize: 22 * ui, color: Colors.black87),
-            decoration: InputDecoration(
-              border: InputBorder.none,
-              prefixIcon: Icon(
-                Icons.search_rounded,
-                size: 28 * ui,
-                color: biliPink,
-              ),
-              hintText: '搜索频道：汉字 / 全拼 / 首字母，如“纪录片”或“jlp”',
-              hintStyle: TextStyle(
-                fontSize: 20 * ui,
-                color: Colors.grey.shade500,
-              ),
-              contentPadding: EdgeInsets.zero,
-              suffixIcon: _keyword.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: Icon(
-                        Icons.close_rounded,
-                        size: 26 * ui,
-                        color: Colors.grey.shade500,
+      builder: (context, _) => Row(
+        children: [
+          Expanded(
+            child: buildPinkFocusEffect(
+              ui: ui,
+              radius: 30 * ui,
+              isFocused: _searchFocus.hasFocus,
+              backgroundColor: Colors.white.withValues(alpha: 0.92),
+              focusedBackgroundColor: Colors.white,
+              scale: 1.01,
+              child: SizedBox(
+                height: 68 * ui,
+                // 占位文字手工画在 Stack 里：交给 TextField 的 hint 会被
+                // prefixIcon + 固定高度挤到框外（在电视上很明显）
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    if (_keyword.isEmpty)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          left: 64 * ui,
+                          right: 24 * ui,
+                        ),
+                        child: Text(
+                          _searchMode
+                              ? '输入 UP 名称，按确定搜索'
+                              : '搜索频道（汉字 / 拼音 / 首字母）',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 20 * ui,
+                            color: Colors.grey.shade500,
+                          ),
+                        ),
                       ),
-                      onPressed: () {
-                        _searchCtl.clear();
-                        _onSearchChanged('');
-                      },
+                    Row(
+                      children: [
+                        SizedBox(width: 24 * ui),
+                        Icon(
+                          Icons.search_rounded,
+                          size: 28 * ui,
+                          color: biliPink,
+                        ),
+                        SizedBox(width: 12 * ui),
+                        Expanded(
+                          child: TextField(
+                            controller: _searchCtl,
+                            focusNode: _searchFocus,
+                            textAlignVertical: TextAlignVertical.center,
+                            cursorColor: biliPink,
+                            style: TextStyle(
+                              fontSize: 22 * ui,
+                              color: Colors.black87,
+                            ),
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                            textInputAction: TextInputAction.search,
+                            onChanged: _onSearchChanged,
+                            onSubmitted: (_) {
+                              if (_searchMode) {
+                                _doSearch();
+                              }
+                            },
+                          ),
+                        ),
+                        if (_keyword.isNotEmpty)
+                          IconButton(
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 26 * ui,
+                              color: Colors.grey.shade500,
+                            ),
+                            onPressed: () {
+                              _searchCtl.clear();
+                              _onSearchChanged('');
+                            },
+                          ),
+                        SizedBox(width: 16 * ui),
+                      ],
                     ),
+                  ],
+                ),
+              ),
             ),
-            onChanged: _onSearchChanged,
           ),
-        ),
+          if (_searchMode) ...[
+            SizedBox(width: 12 * ui),
+            _buildAction(
+              ui,
+              '搜索',
+              _doSearch,
+              primary: _keyword.trim().isNotEmpty,
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -396,31 +601,23 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
   }
 
   Widget _buildBody(double ui) {
+    if (_searchMode) return _buildSearchBody(ui);
     if (_loadingUps) {
       return Center(child: buildLoadingStyle1());
     }
+    if (_selfMid <= 0) {
+      return _hint(ui, '还没登录哔哩哔哩账号\n切到「搜索 UP 主」可以直接按名字加频道');
+    }
     if (_error != null) {
-      return Center(
-        child: Text(
-          _error!,
-          style: TextStyle(fontSize: 22 * ui, color: Colors.grey.shade600),
-        ),
-      );
+      return _hint(ui, _error!);
     }
     final list = _visibleUps;
     if (list.isEmpty) {
-      return Center(
-        child: Text(
-          _keyword.trim().isEmpty
-              ? '这个分组没有关注任何人'
-              : '没搜到匹配「$_keyword」的频道\n可以试试拼音首字母，比如“ysjf”',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 22 * ui,
-            height: 1.6,
-            color: Colors.grey.shade600,
-          ),
-        ),
+      return _hint(
+        ui,
+        _keyword.trim().isEmpty
+            ? '这个分组没有关注任何人'
+            : '没搜到匹配「$_keyword」的频道\n可以试试拼音首字母，比如“ysjf”',
       );
     }
     return ListView.builder(
@@ -430,41 +627,103 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
     );
   }
 
+  Widget _buildSearchBody(double ui) {
+    if (_searching) {
+      return Center(child: buildLoadingStyle1());
+    }
+    if (_searchError != null) {
+      return _hint(ui, _searchError!);
+    }
+    if (_keyword.trim().isEmpty) {
+      return _buildSuggest(ui);
+    }
+    final list = _visibleUps;
+    if (list.isEmpty) {
+      return _hint(ui, '按下「搜索」或键盘确定键开始搜索');
+    }
+    return ListView.builder(
+      controller: _scrollCtl,
+      itemCount: list.length,
+      itemBuilder: (context, index) => _buildRow(ui, list[index]),
+    );
+  }
+
+  Widget _hint(double ui, String text) {
+    return Center(
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 22 * ui,
+          height: 1.6,
+          color: Colors.grey.shade600,
+        ),
+      ),
+    );
+  }
+
+  // 关键词为空时的快捷入口
+  Widget _buildSuggest(double ui) {
+    return ListView(
+      controller: _scrollCtl,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(bottom: 12 * ui),
+          child: Text(
+            '纪录片 / 科普热门频道（直接点选，不用打字）',
+            style: TextStyle(
+              fontSize: 20 * ui,
+              fontWeight: FontWeight.w600,
+              color: Colors.grey.shade700,
+            ),
+          ),
+        ),
+        for (final c in _suggested)
+          Padding(
+            padding: EdgeInsets.only(bottom: 10 * ui),
+            child: _buildChannelRow(ui, c.mid, c.name, c.avatar),
+          ),
+      ],
+    );
+  }
+
   Widget _buildRow(double ui, UserInfo up) {
-    final checked = _selected.contains(up.mid);
     return Padding(
       padding: EdgeInsets.only(bottom: 10 * ui),
-      child: DpadFocusable(
-        onSelect: () => _toggle(up),
-        builder: pinkFocusEffect(
-          ui: ui,
-          radius: 18 * ui,
-          backgroundColor: Colors.white.withValues(alpha: 0.72),
-          focusedBackgroundColor: Colors.white,
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20 * ui, vertical: 12 * ui),
-          child: Row(
-            children: [
-              BilibiliAvatar(up.avatar, radius: 28 * ui),
-              SizedBox(width: 16 * ui),
-              Expanded(
-                child: Text(
-                  up.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 24 * ui, color: Colors.black87),
-                ),
+      child: _buildChannelRow(ui, up.mid, up.name, up.avatar),
+    );
+  }
+
+  Widget _buildChannelRow(double ui, int mid, String name, String avatar) {
+    final checked = _selected.contains(mid);
+    return DpadFocusable(
+      onSelect: () => _toggleMid(mid, name, avatar),
+      builder: pinkFocusEffect(
+        ui: ui,
+        radius: 18 * ui,
+        backgroundColor: Colors.white.withValues(alpha: 0.72),
+        focusedBackgroundColor: Colors.white,
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 20 * ui, vertical: 12 * ui),
+        child: Row(
+          children: [
+            BilibiliAvatar(avatar, radius: 28 * ui),
+            SizedBox(width: 16 * ui),
+            Expanded(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 24 * ui, color: Colors.black87),
               ),
-              Icon(
-                checked
-                    ? Icons.check_circle_rounded
-                    : Icons.radio_button_unchecked,
-                size: 34 * ui,
-                color: checked ? biliPink : Colors.grey.shade400,
-              ),
-            ],
-          ),
+            ),
+            Icon(
+              checked ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+              size: 34 * ui,
+              color: checked ? biliPink : Colors.grey.shade400,
+            ),
+          ],
         ),
       ),
     );

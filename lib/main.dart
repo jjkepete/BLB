@@ -7,7 +7,8 @@ import 'package:blt/utils/log.dart';
 import 'package:blt/utils/scroll_behavior.dart';
 import 'package:blt/utils/ui_scale.dart';
 import 'package:blt/widgets/tooltip.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart'
+    show kDebugMode, kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart' hide Page;
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:get/get.dart';
@@ -51,8 +52,14 @@ Future<void> main() async {
 
       installFlutterErrorHandler(onFatal: _showGlobalFatal);
 
-      // 设置所支持的最高刷新率
-      await FlutterDisplayMode.setHighRefreshRate();
+      // 设置所支持的最高刷新率（仅 Android 有意义，桌面端跳过）
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await FlutterDisplayMode.setHighRefreshRate();
+        } catch (_) {
+          // 部分设备不支持，忽略即可
+        }
+      }
 
       // 开启app
       runApp(const BltApp());

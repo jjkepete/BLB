@@ -100,7 +100,8 @@ class _PageState extends State<Page> {
         icon: Icons.movie_filter_rounded,
         label: '纪录片',
         child: (listener) => DocumentaryPage(listener),
-        kidKeep: true,
+        // 儿童模式下不保留：分区流是"全站最新"，不按白名单过滤，
+        // 里面混着求生、狩猎、枪械这类内容。孩子看纪录片走白名单里的科普频道。
       ),
       _PageItem(
         icon: IconFont.playlist,

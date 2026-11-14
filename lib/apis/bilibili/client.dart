@@ -33,8 +33,14 @@ final Dio bilibiliHttpClient = () {
     InterceptorsWrapper(
       onRequest: (options, handler) async {
         final cookies = await loadCookie();
-        if (cookies.isNotEmpty) {
-          options.headers['Cookie'] = cookies.join('; ');
+        var cookieStr = cookies.join('; ');
+        // 局部附加的 cookie（未登录时补 buvid3 等设备指纹）
+        final extra = options.extra['extraCookie'];
+        if (extra is String && extra.isNotEmpty) {
+          cookieStr = cookieStr.isEmpty ? extra : '$cookieStr; $extra';
+        }
+        if (cookieStr.isNotEmpty) {
+          options.headers['Cookie'] = cookieStr;
         }
         return handler.next(options);
       },
@@ -51,6 +57,7 @@ Future<dynamic> bilibiliRequest<T>(
   (bool, dynamic) Function(Response<dynamic>)? respHandler,
   String? contentType,
   Map<String, dynamic>? headers,
+  String? extraCookie,
   Object? body,
 }) async {
   final Response<dynamic> response;
@@ -61,6 +68,7 @@ Future<dynamic> bilibiliRequest<T>(
         method: method.toUpperCase(),
         contentType: contentType,
         headers: headers,
+        extra: extraCookie == null ? null : {'extraCookie': extraCookie},
       ),
       queryParameters: queries,
       data: body,

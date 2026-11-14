@@ -10,6 +10,7 @@ import 'package:blt/models/video.dart' as model;
 import 'package:blt/pages/setting.dart';
 import 'package:blt/storages/auth.dart';
 import 'package:blt/storages/settings.dart';
+import 'package:blt/utils/log.dart';
 import 'package:blt/utils/stream.dart';
 import 'package:blt/widgets/bilibili_danmaku_wall.dart';
 import 'package:blt/widgets/focus_progress_bar.dart';
@@ -21,6 +22,8 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+
+final _log = log('player');
 
 const _step = Duration(seconds: 5);
 const _danmakuWaitDuration = Duration(seconds: 5);
@@ -309,7 +312,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
         if (!mounted || cid != _currentCid.value) return;
       }
 
-      final info = await getVideoPlayURL(avid: widget.video.avid, cid: cid);
+      _log.w(
+        '取播放地址 aid=${widget.video.avid} '
+        'bvid=${widget.video.bvid} cid=$cid',
+      );
+      final info = await getVideoPlayURL(
+        avid: widget.video.avid,
+        bvid: widget.video.bvid,
+        cid: cid,
+      );
       if (!mounted || cid != _currentCid.value) return;
       if (info.supportFormats.isEmpty) {
         throw Exception('该视频暂无可播放清晰度');
