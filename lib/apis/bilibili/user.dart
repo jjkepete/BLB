@@ -2,11 +2,8 @@ import 'package:blt/apis/bilibili/client.dart';
 import 'package:blt/apis/bilibili/error.dart';
 import 'package:blt/storages/auth.dart' show loadCookie;
 import 'package:blt/utils/json.dart';
-import 'package:blt/utils/log.dart';
 import 'package:blt/utils/wbi.dart';
 import 'package:dio/dio.dart' show Headers;
-
-final _log = log('user');
 
 class UserInfo {
   final int mid;
