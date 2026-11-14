@@ -10,6 +10,7 @@ import 'package:blt/widgets/tooltip.dart';
 import 'package:flutter/foundation.dart'
     show kDebugMode, kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart' hide Page;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
@@ -77,13 +78,34 @@ void _showGlobalFatal() {
   pushTooltipFatal(context, '发生未知错误');
 }
 
+/// 手柄 B 键「返回」意图。
+///
+/// Flutter 的 defaultShortcuts 只把 [LogicalKeyboardKey.gameButtonA] 映射成
+/// [ActivateIntent]（见 flutter/lib/src/widgets/app.dart），B/X/Y/START 四个键
+/// 在框架层没有任何默认行为 —— 这就是接手柄后「按 Y 想确认、按 B 想返回」全部
+/// 没反应的原因。这里补一层全局映射。
+class GamepadBackIntent extends Intent {
+  const GamepadBackIntent();
+}
+
+class GamepadBackAction extends Action<GamepadBackIntent> {
+  @override
+  Object? invoke(GamepadBackIntent intent) {
+    final nav = navigatorKey.currentState;
+    if (nav != null && nav.canPop()) {
+      nav.maybePop();
+    }
+    return null;
+  }
+}
+
 class BltApp extends StatelessWidget {
   const BltApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return GetMaterialApp(
-      title: 'BLT',
+      title: 'BLB',
       navigatorKey: navigatorKey,
       theme: ThemeData(
         useMaterial3: true,
@@ -101,8 +123,23 @@ class BltApp extends StatelessWidget {
       ],
       debugShowCheckedModeBanner: false,
       scrollBehavior: NoThumbScrollBehavior().copyWith(scrollbars: false),
-      builder: (context, child) =>
-          UiScaleScope(child: child ?? const SizedBox()),
+      builder: (context, child) => UiScaleScope(
+        // 手柄按键兜底：A 走框架默认，这里补 B/Y/START。
+        // 放在 builder 里 = 比 WidgetsApp 自带的 Shortcuts 更靠内，优先级更高。
+        child: Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.gameButtonB): GamepadBackIntent(),
+            SingleActivator(LogicalKeyboardKey.gameButtonY): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.gameButtonStart): ActivateIntent(),
+          },
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              GamepadBackIntent: GamepadBackAction(),
+            },
+            child: child ?? const SizedBox(),
+          ),
+        ),
+      ),
     );
   }
 }

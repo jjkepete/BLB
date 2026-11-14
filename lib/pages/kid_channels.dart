@@ -9,6 +9,7 @@ import 'package:blt/widgets/loading.dart';
 import 'package:blt/widgets/pink_style.dart';
 import 'package:dpad/dpad.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 // 儿童模式：挑选允许观看的频道
@@ -278,6 +279,48 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
     }
   }
 
+  // 电视上 TextField 会把方向键当成"移动光标"吃掉，焦点再也跳不出去。
+  // 这里在上下两个方向主动放行：交给几何方向找相邻的可聚焦控件（下方就是结果列表）。
+  KeyEventResult _onSearchKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final dir = key == LogicalKeyboardKey.arrowDown
+        ? TraversalDirection.down
+        : key == LogicalKeyboardKey.arrowUp
+            ? TraversalDirection.up
+            : null;
+    if (dir == null) return KeyEventResult.ignored;
+    _moveFocusFromSearch(dir);
+    return KeyEventResult.handled;
+  }
+
+  // 把焦点从搜索框移出去；失焦的同时软键盘会收起，不挡列表
+  void _moveFocusFromSearch(TraversalDirection dir) {
+    if (!_searchFocus.hasFocus) return;
+    final moved = _searchFocus.focusInDirection(dir);
+    if (moved) return;
+    // 几何方向找不到（比如列表为空只剩提示文字）就退回顺序遍历
+    final scope = FocusScope.of(context);
+    if (dir == TraversalDirection.down) {
+      scope.nextFocus();
+    } else {
+      scope.previousFocus();
+    }
+  }
+
+  // 搜索有结果时把焦点送到第一条，并强制收起软键盘。
+  // 系统输入法（盒子上是搜狗 TV 版）会一直霸占输入焦点，方向键根本到不了列表，
+  // 只靠焦点转移不一定能让它收起来，所以这里再显式 hide 一次。
+  void _focusFirstResult() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_searchFocus.hasFocus && _visibleUps.isNotEmpty) {
+        _moveFocusFromSearch(TraversalDirection.down);
+      }
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final ui = context.ui;
@@ -379,6 +422,9 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
             ? biliPink.withValues(alpha: 0.9)
             : Colors.white.withValues(alpha: 0.72),
         focusedBackgroundColor: active ? biliPink : Colors.white,
+        // 选中态的 chip 底色本身就是粉色，光靠描边看不出焦点；
+        // 再放大一点，遥控器一扫就知道焦点在哪
+        scale: 1.04,
       ),
       child: Container(
         height: 48 * ui,
@@ -449,27 +495,41 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
                         ),
                         SizedBox(width: 12 * ui),
                         Expanded(
-                          child: TextField(
-                            controller: _searchCtl,
-                            focusNode: _searchFocus,
-                            textAlignVertical: TextAlignVertical.center,
-                            cursorColor: biliPink,
-                            style: TextStyle(
-                              fontSize: 22 * ui,
-                              color: Colors.black87,
+                          // canRequestFocus:false——只是挂在冒泡链上拦方向键，
+                          // 不参与焦点竞争，实际编辑焦点仍归下面的 TextField
+                          child: Focus(
+                            canRequestFocus: false,
+                            skipTraversal: true,
+                            onKeyEvent: _onSearchKey,
+                            child: TextField(
+                              controller: _searchCtl,
+                              focusNode: _searchFocus,
+                              textAlignVertical: TextAlignVertical.center,
+                              cursorColor: biliPink,
+                              style: TextStyle(
+                                fontSize: 22 * ui,
+                                color: Colors.black87,
+                              ),
+                              decoration: const InputDecoration(
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                              textInputAction: TextInputAction.search,
+                              onChanged: _onSearchChanged,
+                              onSubmitted: (_) {
+                                // 「我的关注」是本地过滤，词一变列表就已经刷新了，
+                                // 直接把焦点交给结果；搜索模式还要等接口回来
+                                if (!_searchMode) {
+                                  _focusFirstResult();
+                                  return;
+                                }
+                                _doSearch().then((_) {
+                                  if (!mounted) return;
+                                  _focusFirstResult();
+                                });
+                              },
                             ),
-                            decoration: const InputDecoration(
-                              border: InputBorder.none,
-                              isDense: true,
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                            textInputAction: TextInputAction.search,
-                            onChanged: _onSearchChanged,
-                            onSubmitted: (_) {
-                              if (_searchMode) {
-                                _doSearch();
-                              }
-                            },
                           ),
                         ),
                         if (_keyword.isNotEmpty)
@@ -542,6 +602,9 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
             ? biliPink.withValues(alpha: 0.9)
             : Colors.white.withValues(alpha: 0.72),
         focusedBackgroundColor: active ? biliPink : Colors.white,
+        // 选中态的 chip 底色本身就是粉色，光靠描边看不出焦点；
+        // 再放大一点，遥控器一扫就知道焦点在哪
+        scale: 1.04,
       ),
       child: Container(
         height: 48 * ui,
@@ -550,7 +613,10 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
           color: active ? biliPink : Colors.white.withValues(alpha: 0.72),
           borderRadius: BorderRadius.circular(24 * ui),
         ),
+        // widthFactor:1——Wrap 给的是"最多占满一行"，不加这个每个分组会被
+        // Center 撑成通栏长条
         child: Center(
+          widthFactor: 1,
           child: Text(
             label,
             style: TextStyle(
@@ -639,7 +705,7 @@ class _KidChannelsPageState extends State<KidChannelsPage> {
     }
     final list = _visibleUps;
     if (list.isEmpty) {
-      return _hint(ui, '按下「搜索」或键盘确定键开始搜索');
+      return _hint(ui, '输完按键盘上的「搜索」，或按返回键收起键盘\n再按方向键下就能挑结果了');
     }
     return ListView.builder(
       controller: _scrollCtl,
