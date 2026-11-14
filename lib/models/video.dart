@@ -188,6 +188,48 @@ class MediaCardInfo {
     );
   }
 
+  // UP 主投稿列表（x/space/wbi/arc/search 的 vlist 项）
+  // 注意：duration 是 "12:34" 字符串，pic 可能以 // 开头
+  static MediaCardInfo? fromSpaceJson(
+    Map<String, dynamic> json, {
+    String userName = '',
+    String userAvatar = '',
+  }) {
+    var pic = jsonString(json['pic']);
+    if (pic.startsWith('//')) pic = 'https:$pic';
+    return _build(
+      type: MediaType.video,
+      avid: jsonInt(json['aid']),
+      bvid: jsonString(json['bvid']),
+      title: jsonString(json['title']),
+      cover: pic,
+      duration: fromVideoDurationString(jsonString(json['duration'])),
+      userMid: jsonInt(json['mid']),
+      userName: userName.isEmpty ? jsonString(json['author']) : userName,
+      userAvatar: userAvatar,
+      publishTime: _time(jsonInt(json['pubdate'])),
+    );
+  }
+
+  // 分区最新视频（x/web-interface/newlist 的 archives 项）
+  static MediaCardInfo? fromRegionJson(Map<String, dynamic> json) {
+    final owner = jsonMap(json['owner']) ?? const <String, dynamic>{};
+    return _build(
+      type: MediaType.video,
+      avid: jsonInt(json['aid']),
+      bvid: jsonString(json['bvid']),
+      cid: json['cid'] == null ? null : jsonInt(json['cid']),
+      title: jsonString(json['title']),
+      cover: jsonString(json['pic']),
+      duration: Duration(seconds: jsonInt(json['duration'])),
+      stat: Stat.fromJson(jsonMap(json['stat']) ?? const {}),
+      userMid: jsonInt(owner['mid']),
+      userName: jsonString(owner['name']),
+      userAvatar: jsonString(owner['face']),
+      publishTime: _time(jsonInt(json['pubdate'])),
+    );
+  }
+
   static MediaCardInfo? fromSearchJson(Map<String, dynamic> json) {
     var title = jsonString(json['title']);
     final exp = RegExp(r'<em class=".*?">(.+?)</em>');

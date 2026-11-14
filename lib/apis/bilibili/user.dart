@@ -125,6 +125,68 @@ Future<List<UserInfo>> getFollowings({required int mid, int ps = 50}) async {
   return result;
 }
 
+// 关注分组
+class FollowTag {
+  final int tagId;
+  final String name;
+  final int count;
+
+  FollowTag({required this.tagId, required this.name, required this.count});
+
+  static FollowTag? fromJson(Map<String, dynamic> json) {
+    final id = jsonInt(json['tagid'], fallback: -1);
+    if (id < 0) return null;
+    return FollowTag(
+      tagId: id,
+      name: jsonString(json['name']),
+      count: jsonInt(json['count']),
+    );
+  }
+}
+
+// 拉取关注分组列表（tagid=0 即默认分组）
+Future<List<FollowTag>> getFollowTags() async {
+  final data = await bilibiliRequest(
+    'GET',
+    'https://api.bilibili.com/x/relation/tags',
+  );
+  return (jsonList(data) ?? const <dynamic>[])
+      .map((e) => jsonMap(e))
+      .whereType<Map<String, dynamic>>()
+      .map(FollowTag.fromJson)
+      .whereType<FollowTag>()
+      .toList();
+}
+
+// 分页拉取某个分组内的关注者
+Future<List<UserInfo>> getFollowingsByTag(
+  int tagId, {
+  int pn = 1,
+  int ps = 50,
+}) async {
+  final data = await bilibiliRequest(
+    'GET',
+    'https://api.bilibili.com/x/relation/tag',
+    queries: {'tagid': tagId, 'pn': pn, 'ps': ps, 'order': 'desc'},
+  );
+  return (jsonList(jsonMap(data)?['list']) ?? const <dynamic>[])
+      .map((e) => jsonMap(e))
+      .whereType<Map<String, dynamic>>()
+      .map(UserInfo.fromJson)
+      .whereType<UserInfo>()
+      .toList();
+}
+
+// 分组内关注者总数
+Future<int> getFollowTagCount(int tagId) async {
+  final data = await bilibiliRequest(
+    'GET',
+    'https://api.bilibili.com/x/relation/tag',
+    queries: {'tagid': tagId, 'pn': 1, 'ps': 1, 'order': 'desc'},
+  );
+  return jsonInt(jsonMap(data)?['count']);
+}
+
 // 关注/取关（需要登陆）
 Future<void> modifyUserRelation(int mid, {required bool follow}) async {
   final csrf = (await loadCookie())

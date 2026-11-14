@@ -34,6 +34,7 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  lpinyin: ^2.0.3 # 汉字转拼音，用于频道搜索
 
   cached_network_image: ^3.4.1 # 带缓存请求网络图片
   dio: ^5.11.0 # http请求

@@ -7,17 +7,23 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 class KidChannel {
   final int mid;
   final String name;
+  final String avatar;
 
-  const KidChannel({required this.mid, required this.name});
+  const KidChannel({required this.mid, required this.name, this.avatar = ''});
 
-  Map<String, dynamic> toJson() => {'mid': mid, 'name': name};
+  Map<String, dynamic> toJson() => {'mid': mid, 'name': name, 'avatar': avatar};
 
   static KidChannel? fromJson(dynamic json) {
     if (json is! Map) return null;
     final mid = json['mid'];
     final name = json['name'];
     if (mid is! int || mid <= 0) return null;
-    return KidChannel(mid: mid, name: name is String ? name : '');
+    final avatar = json['avatar'];
+    return KidChannel(
+      mid: mid,
+      name: name is String ? name : '',
+      avatar: avatar is String ? avatar : '',
+    );
   }
 }
 

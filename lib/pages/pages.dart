@@ -1,6 +1,7 @@
 import 'package:blt/consts/color.dart';
 import 'package:blt/icons/iconfont.dart';
 import 'package:blt/pages/dynamic.dart';
+import 'package:blt/pages/documentary.dart';
 import 'package:blt/pages/history.dart';
 import 'package:blt/pages/qr_login.dart';
 import 'package:blt/pages/recommend.dart';
@@ -21,6 +22,8 @@ import 'package:get/get.dart';
 class _PageItem {
   final IconData icon;
   final String label;
+  // 儿童模式下的显示名（内容性质不同，比如"动态"在儿童模式其实是按频道看投稿）
+  final String? kidLabel;
   late final Widget child;
 
   late final bool homePage; // 是否是首页
@@ -32,12 +35,18 @@ class _PageItem {
   _PageItem({
     required this.icon,
     required this.label,
+    this.kidLabel,
     required Widget Function(ValueNotifier<int>) child,
     this.homePage = false,
     this.needLogin = false,
     this.kidKeep = false,
   }) {
     this.child = child(onTappedListener);
+  }
+
+  String get displayLabel {
+    if (kidModeEnabled && (kidLabel?.isNotEmpty ?? false)) return kidLabel!;
+    return label;
   }
 
   void dispose() {
@@ -82,8 +91,15 @@ class _PageState extends State<Page> {
       _PageItem(
         icon: IconFont.trends,
         label: '动态',
+        kidLabel: '频道',
         child: (listener) => DynamicPage(listener),
         needLogin: true,
+        kidKeep: true,
+      ),
+      _PageItem(
+        icon: Icons.movie_filter_rounded,
+        label: '纪录片',
+        child: (listener) => DocumentaryPage(listener),
         kidKeep: true,
       ),
       _PageItem(
@@ -221,7 +237,7 @@ class _PageState extends State<Page> {
                   for (var i = 0; i < tabs.length; i++)
                     SidebarItemData(
                       icon: tabs[i].icon,
-                      label: tabs[i].label,
+                      label: tabs[i].displayLabel,
                       selected: i == index,
                       autofocus: i == index,
                       onTap: () => _onTabTapped(tabs[i]),

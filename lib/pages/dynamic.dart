@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:blt/apis/bilibili/dynamic.dart';
+import 'package:blt/apis/bilibili/space.dart';
 import 'package:blt/apis/bilibili/toview.dart';
 import 'package:blt/apis/bilibili/user.dart' show UserInfo;
 import 'package:blt/consts/assets.dart';
@@ -30,6 +31,7 @@ final _dynamicAvatarMockUp = UserInfo(mid: -1, name: '全部动态', avatar: '')
 
 class _DynamicPageState extends State<DynamicPage> {
   int _offset = 0;
+  int _page = 1; // 儿童模式：UP 投稿列表的当前页
   int? _selectedMid;
   int _loadSeq = 0;
   final List<UserInfo> _ups = [];
@@ -53,27 +55,32 @@ class _DynamicPageState extends State<DynamicPage> {
   }
 
   Future<void> _fetchUpList() async {
+    final kid = kidNotifier.value;
+    // 儿童模式：直接把白名单当作频道列表。
+    // 不用 portal —— 它只返回"最近发过动态的 UP"，白名单里没发动态的 UP 会被漏掉，
+    // 表现就是右侧频道栏空白、点了也拿不到内容。
+    if (kid.enable) {
+      setState(() {
+        _ups.clear();
+        for (final c in kid.channels) {
+          _ups.add(UserInfo(mid: c.mid, name: c.name, avatar: c.avatar));
+        }
+        _selectedMid = _ups.isEmpty ? null : _ups.first.mid;
+        _page = 1;
+      });
+      if (_ups.isNotEmpty) {
+        await _refreshVideos();
+      }
+      return;
+    }
     try {
       final portal = await getDynamicPortal();
       if (!mounted) return;
-      final kid = kidNotifier.value;
-      // 儿童模式下只保留白名单内的频道
-      final ups = kid.enable
-          ? portal.ups.where((u) => kid.allows(u.mid)).toList(growable: false)
-          : portal.ups;
       setState(() {
         _ups.clear();
-        // 儿童模式下去掉"全部动态"入口，只能逐个频道看
-        if (!kid.enable) _ups.add(_dynamicAvatarMockUp);
-        _ups.addAll(ups);
-        if (kid.enable) {
-          // 默认停在第一个允许的频道
-          _selectedMid = _ups.isEmpty ? null : _ups.first.mid;
-        }
+        _ups.add(_dynamicAvatarMockUp);
+        _ups.addAll(portal.ups);
       });
-      if (kid.enable) {
-        await _refreshVideos();
-      }
     } catch (e) {
       if (!mounted) return;
       showAppError(context, e);
@@ -81,7 +88,8 @@ class _DynamicPageState extends State<DynamicPage> {
   }
 
   Future<void> _onRefresh() async {
-    if (_selectedMid != null) {
+    // 儿童模式没有"全部动态"入口，刷新时保持当前频道不变
+    if (!kidNotifier.value.enable && _selectedMid != null) {
       setState(() {
         _selectedMid = null;
       });
@@ -102,8 +110,26 @@ class _DynamicPageState extends State<DynamicPage> {
     if (!loginInfoNotifier.value.isLogin) {
       return (List<MediaCardInfo>.empty(growable: false), false);
     }
-    // 儿童模式未选频道时不发请求，直接空列表
     final kid = kidNotifier.value;
+
+    // 儿童模式：拉的是该 UP 的投稿视频，而不是"关注动态流"。
+    // 动态流里 UP 没发图文动态就没有条目，这也是之前"选了频道却什么都没有"的根因。
+    if (kid.enable) {
+      final mid = _selectedMid;
+      if (mid == null || mid <= 0) {
+        return (List<MediaCardInfo>.empty(growable: false), false);
+      }
+      final seq = ++_loadSeq;
+      final wantPage = isFetchMore ? _page + 1 : 1;
+      final resp = await listSpaceVideos(mid: mid, page: wantPage);
+      if (seq != _loadSeq) {
+        return (List<MediaCardInfo>.empty(growable: false), false);
+      }
+      _page = resp.page;
+      return (resp.videos, resp.hasMore);
+    }
+
+    // 儿童模式未选频道时不发请求，直接空列表
     if (kid.enable && kid.channels.isEmpty) {
       return (List<MediaCardInfo>.empty(growable: false), false);
     }
@@ -130,6 +156,7 @@ class _DynamicPageState extends State<DynamicPage> {
     // 更换up主并刷新
     setState(() {
       _selectedMid = selectedMid;
+      _page = 1;
     });
     _refreshVideos();
   }
@@ -222,8 +249,8 @@ class _DynamicPageState extends State<DynamicPage> {
           ? Center(
               child: Text(
                 kidNotifier.value.channels.isEmpty
-                    ? '当前没有可观看的内容\n请让家长在“设置 - 儿童模式”里选择允许的频道'
-                    : '这个频道暂时没有视频',
+                    ? '还没有选择可观看的频道\n请让家长在“设置 - 儿童模式”里选择'
+                    : '这个频道还没有投稿视频',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 22 * context.ui,
