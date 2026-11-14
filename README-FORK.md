@@ -1,4 +1,4 @@
-# BLT · 儿童模式 / 纪录片定制分支
+# BLB · 儿童模式 / 纪录片定制分支
 
 本仓库是 [kkkunny/blt](https://github.com/kkkunny/blt)（v0.12.2）的**个人定制分支**，用于家里 Android TV 盒子（斐讯 N1 / Android 7.1.2 / 1080p）。
 

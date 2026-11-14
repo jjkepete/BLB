@@ -1,4 +1,4 @@
-# BLT
+# BLB
 
 一款由flutter实现的第三方哔哩哔哩客户端 for Android TV
 
