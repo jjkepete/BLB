@@ -28,6 +28,15 @@ final _log = log('player');
 const _step = Duration(seconds: 5);
 const _danmakuWaitDuration = Duration(seconds: 5);
 
+// 打开视频流的超时：超过这个时间还没就绪就换节点重试，避免无限转圈
+const _openTimeout = Duration(seconds: 12);
+// 音轨是独立的第二条流，给它的超时；盒子上 PCDN 节点慢，太短会一直误判失败
+const _audioTimeout = Duration(seconds: 12);
+// 网络中断后的自动重试次数（换备份 CDN）
+const _maxNetRetries = 2;
+// 音轨换源重试的间隔
+const _audioRetryDelay = Duration(seconds: 2);
+
 // 视频播放页
 class VideoPlayerPage extends StatefulWidget {
   final model.Video video;
@@ -81,6 +90,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   StreamSubscription<String>? _errorSub;
   final _videoReady = ValueNotifier(false);
 
+  // 网络中断重试状态：换备份节点重开的次数
+  int _netRetries = 0;
+  Timer? _netRetryTimer;
+
+  // 音轨换源重试状态：当前试到第几个候选地址、是否已经提示过失败
+  int _audioRetryIndex = 0;
+  Timer? _audioRetryTimer;
+  bool _audioFailTipShown = false;
+
   @override
   void initState() {
     super.initState();
@@ -99,6 +117,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       if (v) _onPlayCompleted();
     });
     _errorSub = _controller.player.stream.error.listen(_onPlayError);
+    // 给 mpv 加全局请求头：DASH 音轨是单独一条流，Media(httpHeaders) 管不到它
+    _applyHttpHeaders().ignore();
     _danmakuCtl = BilibiliDanmakuWallController(widget.danmu);
     _screenFocusNode = FocusNode();
     _displayControl = ValueNotifier(false);
@@ -116,6 +136,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   @override
   void dispose() {
     if (_heartbeatTimer != null) _heartbeatTimer!.cancel();
+    _netRetryTimer?.cancel();
+    _audioRetryTimer?.cancel();
     _cancelAutoNext();
     _completedSub?.cancel();
     _errorSub?.cancel();
@@ -176,6 +198,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
 
   void _onPlayError(String err) {
     if (!mounted) return;
+
+    // mpv 底层的网络错误（典型是 "tcp: ffurl_read returned 0xffffff92"，
+    // 也就是连接被重置/读取超时）先走自动换源重试，不把原始文案甩给用户
+    if (_isNetworkError(err)) {
+      _retryAfterNetworkDrop();
+      return;
+    }
+
     // 视频源失败：仅在"无法打开"类错误时轮换到下一个备份地址，其他错误直接提示
     if (_videoUrls.isNotEmpty && err.contains(_videoUrls.first)) {
       if (!err.contains('Can not open external file')) {
@@ -209,30 +239,126 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     pushTooltipError(context, err);
   }
 
+  /// mpv / libmpv 的网络层报错，用户看不懂也处理不了，统一按"网络中断"对待
+  bool _isNetworkError(String err) {
+    const hints = [
+      'ffurl_read',
+      'tcp:',
+      '0xffffff',
+      'connection reset',
+      'connection refused',
+      'network is unreachable',
+      'i/o error',
+      'timed out',
+      'timeout',
+      'end of file',
+    ];
+    final lower = err.toLowerCase();
+    return hints.any(lower.contains);
+  }
+
+  /// 网络中断后换下一个备份地址重开，最多 _maxNetRetries 次
+  void _retryAfterNetworkDrop() {
+    if (_netRetries >= _maxNetRetries) {
+      if (!loading.isClosed) loading.sink.add(false);
+      if (_audioRetryTimer?.isActive ?? false) _audioRetryTimer!.cancel();
+      pushTooltipError(context, '网络连接中断，视频已停止，返回重进可恢复');
+      return;
+    }
+    _netRetries++;
+    // 有备份节点就先换一个，避免一直撞同一个 CDN
+    if (_videoUrls.length > 1) _videoUrls.removeAt(0);
+    _log.w('网络中断，换源重试 $_netRetries/$_maxNetRetries');
+    if (!loading.isClosed) loading.sink.add(true);
+    pushTooltipError(context, '网络不稳定，正在重试（$_netRetries/$_maxNetRetries）');
+    _netRetryTimer?.cancel();
+    _netRetryTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (!mounted) return;
+      _restartPlayback().ignore();
+    });
+  }
+
+  /// 给 mpv 加全局 Referer / User-Agent。
+  /// DASH 的音轨是独立一条流，Media(httpHeaders) 只作用于视频流，
+  /// 走 mpv 的全局 header 才能让音轨请求也带上，减少 403 / 连接被重置。
+  Future<void> _applyHttpHeaders() async {
+    final platform = _controller.player.platform;
+    if (platform is! NativePlayer) return;
+    final headers = bilibiliHttpClient.options.headers;
+    final referer = headers['Referer']?.toString() ?? 'https://www.bilibili.com/';
+    final ua = headers['User-Agent']?.toString() ?? 'Mozilla/5.0';
+    try {
+      await platform.setProperty(
+        'options/http-header-fields',
+        'Referer: $referer,User-Agent: $ua',
+      );
+    } catch (e) {
+      _log.w('设置 mpv 请求头失败: $e');
+    }
+  }
+
+  /// 音轨加载是"尽力而为"：失败只影响声音，不能影响画面和加载状态
+  Future<bool> _setAudioTrackSafely(String url) async {
+    try {
+      await _controller.player
+          .setAudioTrack(AudioTrack.uri(url))
+          .timeout(_audioTimeout);
+      return true;
+    } catch (e) {
+      _log.w('音轨加载失败: $e');
+      return false;
+    }
+  }
+
+  /// 音轨失败后按顺序换备份地址重试，全部失败才提示一次
+  void _scheduleAudioRetry() {
+    if (_audioRetryIndex + 1 >= _audioUrls.length) {
+      if (!_audioFailTipShown && mounted) {
+        _audioFailTipShown = true;
+        pushTooltipError(context, '声音加载失败，返回重进可恢复');
+      }
+      return;
+    }
+    _audioRetryIndex++;
+    _audioRetryTimer?.cancel();
+    _audioRetryTimer = Timer(_audioRetryDelay, () async {
+      if (!mounted) return;
+      final ok = await _setAudioTrackSafely(_audioUrls[_audioRetryIndex]);
+      if (!ok) _scheduleAudioRetry();
+    });
+  }
+
   // 切换视频备份地址后重新打开媒体，保留播放进度、弹幕时间轴与音轨
   Future<void> _restartPlayback() async {
     if (_videoUrls.isEmpty) return;
     final start = _controller.player.state.position;
     // 重置弹幕时间轴，避免重开后按旧时间轴推送导致长时间无弹幕
     _danmakuCtl.clear();
+    _audioRetryIndex = 0;
+    _audioFailTipShown = false;
     try {
-      await _controller.player.open(
-        Media(
-          _videoUrls.first,
-          httpHeaders: bilibiliHttpClient.options.headers
-              .cast<String, String>(),
-          start: start,
-        ),
-      );
+      await _controller.player
+          .open(
+            Media(
+              _videoUrls.first,
+              httpHeaders:
+                  bilibiliHttpClient.options.headers.cast<String, String>(),
+              start: start,
+            ),
+          )
+          .timeout(_openTimeout);
       if (_audioUrls.isNotEmpty) {
-        await _controller.player.setAudioTrack(
-          AudioTrack.uri(_audioUrls.first),
-        );
+        _loadAudioTrack(_audioUrls.first).ignore();
       }
       await _controller.player.setRate(_playbackRate.value);
       await _controller.player.setPlaylistMode(
         _toPlaylistMode(_loopMode.value),
       );
+      _videoReady.value = true;
+      if (!loading.isClosed) loading.sink.add(false);
+    } on TimeoutException {
+      // 换源后仍然超时，继续走下一轮重试（次数由 _retryAfterNetworkDrop 控制）
+      _retryAfterNetworkDrop();
     } catch (_) {
       // 打开失败会通过错误流再次触发轮换
     }
@@ -424,18 +550,18 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     Quality quality, {
     Duration? start,
   }) async {
-    var video = media.video.firstWhere(
+    final video = media.video.firstWhere(
       (e) => e.quality == quality.id,
       orElse: () => throw Exception('该画质无可用视频流'),
     );
-    var videoUrls = [
+    final videoUrls = [
       video.baseUrl,
       ...video.backupUrls,
     ].where((u) => u.isNotEmpty).toList();
     if (videoUrls.isEmpty) {
       throw Exception('该画质无可用视频流');
     }
-    var audioUrls = media.audio
+    final audioUrls = media.audio
         .expand((e) => [e.baseUrl, ...e.backupUrls])
         .where((u) => u.isNotEmpty)
         .toList();
@@ -443,18 +569,44 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     // 先记录全部候选地址，供_onPlayError在首个地址失败时轮换备份地址
     _videoUrls = videoUrls;
     _audioUrls = audioUrls;
+    // 新的一次打开，重置重试计数
+    _netRetries = 0;
+    _audioRetryIndex = 0;
+    _audioFailTipShown = false;
+    _netRetryTimer?.cancel();
+    _audioRetryTimer?.cancel();
 
-    // 先打开视频流，成功后再设置DASH音轨，两者完成前不提交播放成功状态
-    await _controller.player.open(
-      Media(
-        videoUrls.first,
-        httpHeaders: bilibiliHttpClient.options.headers.cast<String, String>(),
-        start: start,
-      ),
-    );
+    // 视频流必须成功，加超时兜底：卡在 open 上会一直转圈且没有声音
+    await _controller.player
+        .open(
+          Media(
+            videoUrls.first,
+            httpHeaders:
+                bilibiliHttpClient.options.headers.cast<String, String>(),
+            start: start,
+          ),
+        )
+        .timeout(_openTimeout);
+
+    // 音轨是独立的第二条流，失败只影响声音，不阻塞画面与加载状态。
+    // 关键：必须等视频真正出画之后再挂音轨——mpv 还在拉视频流时挂第二条流会一起卡住，
+    // 表现就是"转圈很久 + 一开始没声音"。
     if (audioUrls.isNotEmpty) {
-      await _controller.player.setAudioTrack(AudioTrack.uri(audioUrls.first));
+      _loadAudioTrack(audioUrls.first).ignore();
     }
+  }
+
+  /// 等视频出画（playing 或 position 有推进）后再挂音轨
+  Future<void> _loadAudioTrack(String url) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (mounted && DateTime.now().isBefore(deadline)) {
+      final state = _controller.player.state;
+      if (state.playing || state.position > Duration.zero) break;
+      await Future.delayed(const Duration(milliseconds: 300));
+    }
+    if (!mounted) return;
+    final ok = await _setAudioTrackSafely(url);
+    if (!ok) _scheduleAudioRetry();
   }
 
   void _cancelAutoNext() {

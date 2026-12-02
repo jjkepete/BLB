@@ -3,6 +3,8 @@
 // 页面只通过 showAppError 展示错误，文案与分类都在这里集中处理，
 // 避免各页面重复 `e is BilibiliError ? e.message : '未知的错误'` 这类判断。
 
+import 'dart:async';
+
 import 'package:blt/apis/bilibili/error.dart';
 import 'package:dio/dio.dart';
 
@@ -48,11 +50,31 @@ String errorMessage(Object error) {
         return '网络异常，请检查网络后重试';
     }
   }
+  if (error is TimeoutException) {
+    return '加载超时，请重试';
+  }
+  // 播放器（mpv）抛出的原始错误，直接展示对用户没有意义
+  if (error is Exception) {
+    final text = error.toString().toLowerCase();
+    if (text.contains('ffurl_read') ||
+        text.contains('tcp:') ||
+        text.contains('0xffffff') ||
+        text.contains('connection reset')) {
+      return '网络连接中断，请重试';
+    }
+    if (text.contains('timeout') || text.contains('timed out')) {
+      return '加载超时，请重试';
+    }
+  }
   return '未知的错误';
 }
 
 // 错误 → 呈现强度
 ErrorCategory errorCategory(Object error) {
+  if (error is TimeoutException) {
+    // 网络抖动导致超时，属于可重试问题
+    return ErrorCategory.expected;
+  }
   if (error is DioException) {
     // 网络类/HTTP 错误属于可重试问题
     return ErrorCategory.expected;
