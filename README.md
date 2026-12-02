@@ -99,6 +99,25 @@ export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
 - 灵感与接口参考：[BBLL](https://github.com/xiaye13579/BBLL)、[BilibiliTv](https://github.com/peacefulprogram/BilibiliTv)、[bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)。
 - 第三方组件许可（Dart / Flutter 依赖、`media_kit` 的 libmpv 等）以 `pubspec.lock` 和各依赖包自带的许可文件为准。
 
+## 七、国内访问
+
+GitHub 在国内经常连不上，留两条路：
+
+- **Gitee 镜像**：<https://gitee.com/jjkepete/BLB>
+  由 GitHub 手动同步，可能滞后，**以 GitHub 为准**。镜像不保证长期存活，若打不开请回到 GitHub。
+- **代理前缀**（只取源码用）：
+  整包 zip `https://gh-proxy.com/https://github.com/jjkepete/BLB/archive/refs/heads/main.zip`
+  单文件 `https://gh-proxy.com/https://raw.githubusercontent.com/jjkepete/BLB/main/README.md`
+  用法就是在原地址前面加 `https://gh-proxy.com/`，图片、raw、zip 都能过。
+
+clone 建议用 SSH（HTTPS 在国内更容易断）：
+
+```bash
+git clone git@github.com:jjkepete/BLB.git
+# 或镜像
+git clone https://gitee.com/jjkepete/BLB.git
+```
+
 ---
 
 **使用即表示你已读完上面两节，并自行承担由此产生的一切后果。**
